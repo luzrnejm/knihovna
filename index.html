@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Knihovna">
+<meta name="theme-color" content="#1d4ed8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Knihovna</title>
+<style>
+:root{--bg:#fff;--fg:#111;--mut:#666;--card:#f2f3f5;--ac:#1d4ed8;--bd:#d9dce1}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#f2f2f2;--mut:#9aa0a8;--card:#1c1d20;--ac:#6b9bff;--bd:#33363b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 calc(70px + env(safe-area-inset-bottom))}
+main{padding:16px;max-width:640px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:14px;border:0;background:none;color:var(--mut);font-size:16px}
+nav button.on{color:var(--ac);font-weight:600}
+button.p{background:var(--ac);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;width:100%}
+button.s{background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:12px;font-size:15px}
+button.d{color:#d33}
+input{width:100%;padding:12px;margin:4px 0 10px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--fg);font-size:16px}
+label{font-size:13px;color:var(--mut)}
+video{width:100%;border-radius:12px;background:#000;aspect-ratio:4/3;object-fit:cover}
+.m{color:var(--mut);font-size:14px}
+.row{display:flex;gap:8px;margin:8px 0}.row>*{flex:1}
+.it{background:var(--card);border-radius:12px;padding:12px;margin:8px 0}
+.it b{display:block}.it span{color:var(--mut);font-size:14px}
+#form{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:calc(16px + env(safe-area-inset-top)) 16px 40px;z-index:5}
+#toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+ <section id="t1">
+  <h2>Skener ISBN</h2>
+  <button class="p" id="start">Spustit kameru</button>
+  <div id="vwrap" hidden><video id="v" playsinline muted></video><button class="s" id="stop" style="width:100%;margin-top:8px">Zastavit kameru</button></div>
+  <p class="m">Namiř na čárový kód na zadní straně knihy (začíná 978 nebo 979).</p>
+  <label>Nebo zadej ISBN ručně</label>
+  <input id="man" inputmode="numeric" placeholder="978…">
+  <button class="s" id="manb" style="width:100%">Vyhledat</button>
+ </section>
+ <section id="t2" hidden>
+  <h2>Knihovna</h2>
+  <input id="q" type="search" placeholder="Hledat název, autora, vydavatele…">
+  <div class="row"><button class="s" id="add">+ Ručně</button><button class="s" id="exp">Export XLSX</button></div>
+  <p class="m" id="cnt"></p>
+  <div id="list"></div>
+ </section>
+</main>
+<div id="form" hidden>
+ <h2 id="fh">Kniha</h2>
+ <p class="m" id="fn"></p>
+ <label>ISBN</label><input id="f_isbn" inputmode="numeric">
+ <label>Název</label><input id="f_title">
+ <label>Autor</label><input id="f_author">
+ <label>Vydavatel</label><input id="f_publisher">
+ <label>Rok</label><input id="f_year" inputmode="numeric">
+ <button class="p" id="fs">Uložit</button>
+ <div class="row"><button class="s" id="fc">Zrušit</button><button class="s d" id="fd">Smazat</button></div>
+</div>
+<nav><button id="n1" class="on">Skenovat</button><button id="n2">Knihovna</button></nav>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),KEY='books_v1',F=['isbn','title','author','publisher','year'];
+let books=[],reader=null,scanning=false,ed=-1,wasScan=false;
+try{books=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(books))}catch(e){toast('Uložení se nezdařilo')}};
+const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.opacity=0,2500)}
+
+function tab(n){
+  $('#t1').hidden=n!=1;$('#t2').hidden=n!=2;
+  $('#n1').classList.toggle('on',n==1);$('#n2').classList.toggle('on',n==2);
+  if(n!=1)stopScan();
+  if(n==2)render();
+}
+
+function startScan(){
+  if(scanning)return;
+  const Z=window.ZXing;
+  if(!Z){toast('Skener se nenačetl (jsi online?)');return}
+  const hints=new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13]);
+  reader=new Z.BrowserMultiFormatReader(hints);
+  scanning=true;$('#vwrap').hidden=false;$('#start').hidden=true;
+  reader.decodeFromConstraints({video:{facingMode:'environment'}},'v',res=>{
+    if(!res)return;
+    const t=res.getText();
+    if(/^97[89]\d{10}$/.test(t)){stopScan();wasScan=true;lookup(t)}
+  }).catch(e=>{stopScan();toast('Kamera: '+(e.message||e))});
+}
+function stopScan(){
+  scanning=false;
+  if(reader){try{reader.reset()}catch(e){}}
+  $('#vwrap').hidden=true;$('#start').hidden=false;
+}
+
+async function lookup(isbn){
+  if(books.some(b=>b.isbn===isbn)){toast('Už v knihovně: '+isbn);if(wasScan)startScan();return}
+  toast('Hledám…');
+  let m=null;
+  try{
+    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn)).json();
+    const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
+    if(v)m={isbn,title:v.title+(v.subtitle?': '+v.subtitle:''),author:(v.authors||[]).join(', '),publisher:v.publisher||'',year:(v.publishedDate||'').slice(0,4)};
+  }catch(e){}
+  if(!m){
+    try{
+      const j=await (await fetch('https://openlibrary.org/api/books?bibkeys=ISBN:'+isbn+'&format=json&jscmd=data')).json();
+      const v=j['ISBN:'+isbn];
+      if(v)m={isbn,title:v.title,author:(v.authors||[]).map(a=>a.name).join(', '),publisher:(v.publishers||[]).map(p=>p.name).join(', '),year:((v.publish_date||'').match(/\d{4}/)||[''])[0]};
+    }catch(e){}
+  }
+  if(m)showForm(m,-1,'Zkontroluj údaje a ulož.');
+  else showForm({isbn},-1,'Kniha nenalezena, doplň údaje ručně.');
+}
+
+function showForm(m,i=-1,note=''){
+  ed=i;$('#fn').textContent=note;$('#fh').textContent=i>=0?'Upravit knihu':'Nová kniha';
+  F.forEach(k=>$('#f_'+k).value=m[k]||'');
+  $('#fd').hidden=i<0;$('#form').hidden=false;
+}
+function closeForm(){
+  $('#form').hidden=true;
+  if(wasScan&&ed<0&&!$('#t1').hidden)startScan();
+  wasScan=false;
+}
+function saveForm(){
+  const m={};F.forEach(k=>m[k]=$('#f_'+k).value.trim());
+  if(!m.title){toast('Doplň název');return}
+  if(ed>=0)books[ed]={...books[ed],...m};
+  else books.push({...m,added:new Date().toISOString().slice(0,10)});
+  save();toast('Uloženo');
+  const again=wasScan&&ed<0;closeForm();render();
+}
+function delBook(){
+  if(ed>=0&&confirm('Smazat tuto knihu?')){books.splice(ed,1);save();wasScan=false;closeForm();render()}
+}
+
+function render(){
+  const q=norm($('#q').value);
+  const r=books.map((b,i)=>({b,i})).filter(({b})=>!q||norm([b.title,b.author,b.publisher,b.isbn].join(' ')).includes(q));
+  $('#cnt').textContent=r.length+' / '+books.length+' knih';
+  $('#list').innerHTML=r.map(({b,i})=>`<div class="it" data-i="${i}"><b>${esc(b.title)}</b><span>${esc(b.author)}${b.publisher?' · '+esc(b.publisher):''}${b.year?' · '+esc(b.year):''}</span></div>`).join('');
+}
+
+function exportXlsx(){
+  if(!window.XLSX){toast('Export se nenačetl (jsi online?)');return}
+  if(!books.length){toast('Knihovna je prázdná');return}
+  const rows=books.map(b=>({ISBN:b.isbn,'Název':b.title,Autor:b.author,Vydavatel:b.publisher,Rok:b.year,'Přidáno':b.added}));
+  const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'Knihovna');
+  const out=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+  const f=new File([out],'knihovna.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f]}).catch(()=>{});
+  else XLSX.writeFile(wb,'knihovna.xlsx');
+}
+
+$('#n1').onclick=()=>tab(1);$('#n2').onclick=()=>tab(2);
+$('#start').onclick=startScan;$('#stop').onclick=stopScan;
+$('#manb').onclick=()=>{const v=$('#man').value.replace(/[^0-9Xx]/g,'');if(v.length<10){toast('ISBN má 10 nebo 13 číslic');return}wasScan=false;$('#man').value='';lookup(v)};
+$('#q').oninput=render;
+$('#add').onclick=()=>{wasScan=false;showForm({},-1,'')};
+$('#exp').onclick=exportXlsx;
+$('#list').onclick=e=>{const d=e.target.closest('.it');if(d){wasScan=false;const i=+d.dataset.i;showForm(books[i],i)}};
+$('#fs').onclick=saveForm;$('#fc').onclick=closeForm;$('#fd').onclick=delBook;
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();
+</script>
+</body>
+</html>
