@@ -44,6 +44,10 @@ video{width:100%;border-radius:12px;background:#000;aspect-ratio:4/3;object-fit:
   <label>Nebo zadej ISBN ručně</label>
   <input id="man" inputmode="numeric" placeholder="978…">
   <button class="s" id="manb" style="width:100%">Vyhledat</button>
+  <details style="margin-top:24px"><summary class="m">Nastavení: klíč Google Books API</summary>
+   <p class="m">Bez klíče Google často vrací HTTP 429 (limit). Klíč se ukládá jen v tomto telefonu.</p>
+   <input id="gkey" placeholder="AIza…" autocapitalize="off" autocorrect="off">
+  </details>
  </section>
  <section id="t2" hidden>
   <h2>Knihovna</h2>
@@ -106,20 +110,27 @@ function stopScan(){
   $('#vwrap').hidden=true;$('#start').hidden=false;
 }
 
-async function getJson(u){const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function getJson(u,retry){
+  const r=await fetch(u);
+  if(r.status==429&&retry){await new Promise(s=>setTimeout(s,1500));return getJson(u,false)}
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return r.json();
+}
+const gkey=()=>{try{return localStorage.getItem('gkey')||''}catch(e){return ''}};
 async function lookup(isbn){
   if(books.some(b=>b.isbn===isbn)){toast('Už v knihovně: '+isbn);if(wasScan)startScan();return}
   toast('Hledám…');
   let m=null;const log=[];
   try{
-    const j=await getJson('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn);
+    const k=gkey();
+    const j=await getJson('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn+(k?'&key='+encodeURIComponent(k):''),true);
     const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
     if(v)m={isbn,title:v.title+(v.subtitle?': '+v.subtitle:''),author:(v.authors||[]).join(', '),publisher:v.publisher||'',year:(v.publishedDate||'').slice(0,4)};
     else log.push('Google Books: 0 výsledků');
   }catch(e){log.push('Google Books: '+e.message)}
   if(!m){
     try{
-      const j=await getJson('https://openlibrary.org/api/books?bibkeys=ISBN:'+isbn+'&format=json&jscmd=data');
+      const j=await getJson('https://openlibrary.org/api/books?bibkeys=ISBN:'+isbn+'&format=json&jscmd=data',false);
       const v=j['ISBN:'+isbn];
       if(v)m={isbn,title:v.title,author:(v.authors||[]).map(a=>a.name).join(', '),publisher:(v.publishers||[]).map(p=>p.name).join(', '),year:((v.publish_date||'').match(/\d{4}/)||[''])[0]};
       else log.push('Open Library: 0 výsledků');
@@ -182,6 +193,8 @@ $('#add').onclick=()=>{wasScan=false;showForm({},-1,'')};
 $('#exp').onclick=exportXlsx;
 $('#list').onclick=e=>{const d=e.target.closest('.it');if(d){wasScan=false;const i=+d.dataset.i;showForm(books[i],i)}};
 $('#fs').onclick=saveForm;$('#fc').onclick=closeForm;$('#fd').onclick=delBook;
+$('#gkey').value=gkey();
+$('#gkey').onchange=()=>{try{localStorage.setItem('gkey',$('#gkey').value.trim())}catch(e){}toast('Klíč uložen')};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();
 </script>
