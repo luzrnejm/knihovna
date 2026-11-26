@@ -22,6 +22,7 @@ nav button.on{color:var(--ac);font-weight:600}
 button.p{background:var(--ac);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;width:100%}
 button.s{background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:12px;font-size:15px}
 button.d{color:#d33}
+a.s{display:block;text-align:center;text-decoration:none;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:12px;font-size:15px}
 input{width:100%;padding:12px;margin:4px 0 10px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--fg);font-size:16px}
 label{font-size:13px;color:var(--mut)}
 video{width:100%;border-radius:12px;background:#000;aspect-ratio:4/3;object-fit:cover}
@@ -55,6 +56,7 @@ video{width:100%;border-radius:12px;background:#000;aspect-ratio:4/3;object-fit:
 <div id="form" hidden>
  <h2 id="fh">Kniha</h2>
  <p class="m" id="fn"></p>
+ <div class="row" id="fl"></div>
  <label>ISBN</label><input id="f_isbn" inputmode="numeric">
  <label>Název</label><input id="f_title">
  <label>Autor</label><input id="f_author">
@@ -104,28 +106,34 @@ function stopScan(){
   $('#vwrap').hidden=true;$('#start').hidden=false;
 }
 
+async function getJson(u){const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 async function lookup(isbn){
   if(books.some(b=>b.isbn===isbn)){toast('Už v knihovně: '+isbn);if(wasScan)startScan();return}
   toast('Hledám…');
-  let m=null;
+  let m=null;const log=[];
   try{
-    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn)).json();
+    const j=await getJson('https://www.googleapis.com/books/v1/volumes?q=isbn:'+isbn);
     const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
     if(v)m={isbn,title:v.title+(v.subtitle?': '+v.subtitle:''),author:(v.authors||[]).join(', '),publisher:v.publisher||'',year:(v.publishedDate||'').slice(0,4)};
-  }catch(e){}
+    else log.push('Google Books: 0 výsledků');
+  }catch(e){log.push('Google Books: '+e.message)}
   if(!m){
     try{
-      const j=await (await fetch('https://openlibrary.org/api/books?bibkeys=ISBN:'+isbn+'&format=json&jscmd=data')).json();
+      const j=await getJson('https://openlibrary.org/api/books?bibkeys=ISBN:'+isbn+'&format=json&jscmd=data');
       const v=j['ISBN:'+isbn];
       if(v)m={isbn,title:v.title,author:(v.authors||[]).map(a=>a.name).join(', '),publisher:(v.publishers||[]).map(p=>p.name).join(', '),year:((v.publish_date||'').match(/\d{4}/)||[''])[0]};
-    }catch(e){}
+      else log.push('Open Library: 0 výsledků');
+    }catch(e){log.push('Open Library: '+e.message)}
   }
   if(m)showForm(m,-1,'Zkontroluj údaje a ulož.');
-  else showForm({isbn},-1,'Kniha nenalezena, doplň údaje ručně.');
+  else{
+    showForm({isbn},-1,'Nenalezeno ('+log.join('; ')+'). Doplň ručně.');
+    $('#fl').innerHTML='<a class="s" target="_blank" rel="noopener" href="https://www.databazeknih.cz/search?q='+isbn+'">Databáze knih</a><a class="s" target="_blank" rel="noopener" href="https://www.google.com/search?q='+isbn+'">Google</a>';
+  }
 }
 
 function showForm(m,i=-1,note=''){
-  ed=i;$('#fn').textContent=note;$('#fh').textContent=i>=0?'Upravit knihu':'Nová kniha';
+  ed=i;$('#fn').textContent=note;$('#fl').innerHTML='';$('#fh').textContent=i>=0?'Upravit knihu':'Nová kniha';
   F.forEach(k=>$('#f_'+k).value=m[k]||'');
   $('#fd').hidden=i<0;$('#form').hidden=false;
 }
@@ -158,6 +166,7 @@ function exportXlsx(){
   if(!books.length){toast('Knihovna je prázdná');return}
   const rows=books.map(b=>({ISBN:b.isbn,'Název':b.title,Autor:b.author,Vydavatel:b.publisher,Rok:b.year,'Přidáno':b.added}));
   const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();
+  ws['!cols']=Object.keys(rows[0]).map(k=>({wch:Math.min(60,Math.max(k.length,...rows.map(r=>String(r[k]||'').length))+2)}));
   XLSX.utils.book_append_sheet(wb,ws,'Knihovna');
   const out=XLSX.write(wb,{bookType:'xlsx',type:'array'});
   const f=new File([out],'knihovna.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
